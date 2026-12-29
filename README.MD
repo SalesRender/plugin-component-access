@@ -10,17 +10,22 @@ composer require salesrender/plugin-component-access
 
 ## Requirements
 
-- **PHP** >= 7.4.0
+- **PHP** >= 8.4
 - **Extensions:** `ext-json`
 - **Dependencies:**
 
 | Package | Version | Purpose |
 |---|---|---|
-| `lcobucci/jwt` | 3.3.3 | JWT token parsing, creation, and verification |
-| `league/uri` | 6.7.2 | URI parsing for issuer validation |
-| `salesrender/plugin-component-db` | ^0.3.5 | Database model layer (Model, SinglePluginModelInterface) |
-| `salesrender/plugin-component-guzzle` | ^0.3 | HTTP client for public key fetching and special requests |
-| `salesrender/plugin-component-info` | ^0.1.2 | Plugin type information for output tokens |
+| `lcobucci/jwt` | ^5.0 | JWT token parsing, creation, and verification |
+| `league/uri` | ^7.0 | URI parsing for issuer validation |
+| `salesrender/plugin-component-db` | ^1.0 | Database model layer (Model, SinglePluginModelInterface) |
+| `salesrender/plugin-component-guzzle` | ^1.0 | HTTP client for public key fetching and special requests |
+| `salesrender/plugin-component-info` | ^1.0 | Plugin type information for output tokens |
+
+## Running tests
+
+With `ext-pdo_sqlite` installed, run `composer install` and `vendor/bin/phpunit` in the package directory.
+Tests use a temporary signing key and an in-memory SQLite database.
 
 ## Architecture Overview
 
@@ -59,7 +64,12 @@ SR Backend                              Plugin
 |---|---|---|
 | `LV_PLUGIN_SELF_URI` | Yes | The plugin's own URI. Used as the `aud` (audience) claim check during token verification |
 | `LV_PLUGIN_COMPONENT_REGISTRATION_SCHEME` | No | URI scheme for issuer validation. Default: `https` |
-| `LV_PLUGIN_COMPONENT_REGISTRATION_HOSTNAME` | No | Comma-separated list of allowed hostnames for the issuer. Default: `backend.leadvertex.com,backend.salesrender.com` |
+| `LV_PLUGIN_COMPONENT_REGISTRATION_HOSTNAME` | No | Comma-separated list of allowed issuer hostnames. Defaults to `backend.salesrender.com`. |
+
+By default, only `backend.salesrender.com` and its subdomains are allowed.
+A custom list replaces the default. Each entry also allows its subdomains.
+Whitespace around entries and empty entries are ignored.
+An explicitly empty list rejects every issuer.
 
 ## API Reference
 
@@ -73,14 +83,14 @@ Extends `Model`, implements `SinglePluginModelInterface`. Stores the HPT (Handsh
 
 | Method | Returns | Description |
 |---|---|---|
-| `__construct(Token $token)` | | Verifies the JWT via `PublicKey::verify()`, extracts HPT, cluster URI, country, and currency from claims |
+| `__construct(UnencryptedToken $token)` | | Verifies the JWT via `PublicKey::verify()`, extracts HPT, cluster URI, country, and currency from claims |
 | `static find()` | `?Model` | Finds the Registration record for the current plugin reference (inherited from SinglePluginModelInterface) |
 | `getRegisteredAt()` | `int` | Unix timestamp of when the plugin was registered |
 | `getHPT()` | `string` | The HandshakePluginToken -- the shared secret used for HS512 signing |
 | `getCountry()` | `string` | 2-character country code from the registration token |
 | `getCurrency()` | `string` | 3-character currency code from the registration token |
 | `getClusterUri()` | `string` | The backend cluster URI (issuer) for building API endpoint URLs |
-| `getSpecialRequestToken(array $body, int $ttl)` | `Token` | Creates an HS512-signed JWT with body payload and TTL for server-to-server communication |
+| `getSpecialRequestToken(array $body, int $ttl)` | `UnencryptedToken` | Creates an HS512-signed JWT with body payload and TTL for server-to-server communication |
 | `makeSpecialRequest(string $method, string $uri, array $body, int $ttl)` | `ResponseInterface` | Creates a signed JWT and sends an HTTP request to the given URI |
 | `static schema()` | `array` | Database schema definition |
 
@@ -107,8 +117,8 @@ Extends `Model`. Manages RSA public keys used to verify JWT tokens from the SR b
 | Method | Returns | Description |
 |---|---|---|
 | `protected __construct(string $publicKey)` | | Sets `id` to `md5($publicKey)`, stores key content |
-| `protected getPublicKey()` | `Key` | Returns the `Lcobucci\JWT\Signer\Key` instance |
-| `static verify(Token $token)` | `bool` | Full token verification: audience, issuer scheme, issuer hostname, public key fetch/cache, RS512 signature |
+| `protected getPublicKey()` | `InMemory` | Returns the `Lcobucci\JWT\Signer\Key\InMemory` instance |
+| `static verify(UnencryptedToken $token)` | `bool` | Full token verification: audience, issuer scheme, issuer hostname, public key fetch/cache, RS512 signature |
 | `static schema()` | `array` | Database schema definition |
 
 #### Database Schema
@@ -155,9 +165,9 @@ Defines the contract for input token handlers.
 | `getId()` | `string` | JWT ID (`jti` claim) |
 | `getCompanyId()` | `string` | Company ID (`cid` claim) |
 | `getBackendUri()` | `string` | Backend URI (`iss` claim) |
-| `getInputToken()` | `Token` | The parsed `Lcobucci\JWT\Token` instance |
+| `getInputToken()` | `UnencryptedToken` | The parsed `Lcobucci\JWT\UnencryptedToken` instance |
 | `getPluginReference()` | `PluginReference` | Plugin reference built from `cid` and `plugin` claims |
-| `getOutputToken()` | `Token` | Creates an HS512-signed output JWT for backend communication |
+| `getOutputToken()` | `UnencryptedToken` | Creates an HS512-signed output JWT for backend communication |
 | `static getInstance()` | `?InputTokenInterface` | Returns the singleton instance |
 | `static setInstance(?InputTokenInterface $token)` | `void` | Sets the singleton instance |
 
@@ -172,47 +182,46 @@ Implements `InputTokenInterface`. Handles JWT tokens for GraphQL API requests. U
 | Method | Returns | Description |
 |---|---|---|
 | `__construct(string $token)` | | Parses JWT, verifies via `PublicKey::verify()`, throws `RuntimeException` if an instance already exists |
-| `getInputToken()` | `Token` | Returns the parsed input JWT |
+| `getInputToken()` | `UnencryptedToken` | Returns the parsed input JWT |
 | `getPluginReference()` | `PluginReference` | Builds reference from `cid`, `plugin.alias`, `plugin.id` claims |
 | `getId()` | `string` | Returns `jti` claim |
 | `getCompanyId()` | `string` | Returns `cid` claim |
 | `getBackendUri()` | `string` | Returns `iss` claim |
-| `getOutputToken()` | `Token` | Creates an HS512-signed JWT containing the input JWT and plugin type, signed with HPT |
+| `getOutputToken()` | `UnencryptedToken` | Creates an HS512-signed JWT containing the input JWT and plugin type, signed with HPT |
 | `static getInstance()` | `?InputTokenInterface` | Returns the current singleton instance |
 | `static setInstance(?InputTokenInterface $token)` | `void` | Sets or clears the singleton instance |
 
 ## Usage Examples
 
-All examples below are taken from real plugins and plugin-core.
+These examples adapt plugin and plugin-core code for `lcobucci/jwt` 5.
 
 ### 1. Plugin Registration (from [plugin-core](https://github.com/SalesRender/plugin-core) RegistrationAction)
 
 The SR backend sends a JWT containing the HPT. The plugin parses the token, sets the plugin reference, and stores the Registration model:
 
 ```php
-use Lcobucci\JWT\Parser;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use SalesRender\Plugin\Components\Access\Registration\Registration;
 use SalesRender\Plugin\Components\Db\Components\Connector;
 use SalesRender\Plugin\Components\Db\Components\PluginReference;
 
 // Parse registration JWT from request body
-$parser = new Parser();
+$parser = new Parser(new JoseEncoder());
 $token = $parser->parse($request->getParsedBodyParam('registration'));
 
-// Set the plugin reference from token claims
+// Verify the new token before replacing the stored registration.
+$registration = new Registration($token);
+$plugin = $token->claims()->get('plugin');
 Connector::setReference(new PluginReference(
-    $token->getClaim('cid'),
-    $token->getClaim('plugin')->alias,
-    $token->getClaim('plugin')->id
+    $token->claims()->get('cid'),
+    $plugin['alias'],
+    $plugin['id']
 ));
 
-// Delete old registration if exists
 if ($old = Registration::find()) {
     $old->delete();
 }
-
-// Create and save new registration (verifies JWT internally)
-$registration = new Registration($token);
 $registration->save();
 ```
 
@@ -224,6 +233,7 @@ Every protected endpoint verifies the incoming JWT via the `X-PLUGIN-TOKEN` head
 use SalesRender\Plugin\Components\Access\Registration\Registration;
 use SalesRender\Plugin\Components\Access\Token\GraphqlInputToken;
 use SalesRender\Plugin\Components\Db\Components\Connector;
+use Slim\Exception\HttpException;
 
 // Extract JWT from header
 $jwt = $request->getHeader('X-PLUGIN-TOKEN')[0] ?? '';
@@ -259,8 +269,8 @@ use SalesRender\Plugin\Components\ApiClient\ApiClient;
 
 $token = GraphqlInputToken::getInstance();
 $client = new ApiClient(
-    $token->getBackendUri() . 'companies/stark-industries/CRM',
-    (string) $token->getOutputToken()
+    rtrim($token->getBackendUri(), '/') . '/companies/' . $token->getCompanyId() . '/CRM',
+    $token->getOutputToken()->toString()
 );
 ```
 
@@ -291,6 +301,7 @@ When you need to pass the token string to a deferred request dispatcher rather t
 ```php
 use SalesRender\Plugin\Components\Access\Registration\Registration;
 use SalesRender\Plugin\Components\Db\Components\Connector;
+use SalesRender\Plugin\Components\SpecialRequestDispatcher\Components\SpecialRequest;
 use XAKEPEHOK\Path\Path;
 
 $registration = Registration::find();
@@ -306,7 +317,7 @@ $jwt = $registration->getSpecialRequestToken($this->cdr, $ttl);
 $request = new SpecialRequest(
     'PATCH',
     (string) $uri,
-    (string) $jwt,
+    $jwt->toString(),
     time() + $ttl,
     202
 );
@@ -325,7 +336,7 @@ $reference = Connector::getReference();
 
 $registration->makeSpecialRequest(
     'POST',
-    "{$registration->getClusterUri()}/companies/{$reference->getCompanyId()}/CRM/plugin/integration",
+    rtrim($registration->getClusterUri(), '/') . "/companies/{$reference->getCompanyId()}/CRM/plugin/integration",
     [
         'query' => 'mutation ($input: AddOrderInput!) { orderMutation { addOrder(input: $input) { id } } }',
         'variables' => ['input' => $variables],
@@ -339,13 +350,22 @@ $registration->makeSpecialRequest(
 Incoming special requests from the backend are verified using `PublicKey::verify()` directly:
 
 ```php
-use Lcobucci\JWT\Parser;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use SalesRender\Plugin\Components\Access\PublicKey\PublicKey;
 use SalesRender\Plugin\Components\Access\Registration\Registration;
+use SalesRender\Plugin\Components\Db\Components\Connector;
+use SalesRender\Plugin\Components\Db\Components\PluginReference;
+use Slim\Exception\HttpException;
 
-$token = (new Parser())->parse($request->getParsedBodyParam('request'));
+$token = (new Parser(new JoseEncoder()))->parse($request->getParsedBodyParam('request'));
 PublicKey::verify($token);
-$claims = json_decode(json_encode($token->getClaims()), true);
+$claims = $token->claims()->all();
+Connector::setReference(new PluginReference(
+    $claims['cid'],
+    $claims['plugin']['alias'],
+    $claims['plugin']['id']
+));
 
 // Verify registration exists
 if (Registration::find() === null) {
@@ -359,10 +379,11 @@ Reading claims from the verified token singleton to check permissions:
 
 ```php
 use SalesRender\Plugin\Components\Access\Token\GraphqlInputToken;
+use Slim\Exception\HttpException;
 
 $isSettingsAllowed = GraphqlInputToken::getInstance()
     ->getInputToken()
-    ->getClaim('settings', false);
+    ->claims()->get('settings', false);
 
 if (!$isSettingsAllowed) {
     throw new HttpException($request, 'Access to settings is not allowed', 403);
@@ -385,7 +406,9 @@ The token singleton is shared across the request lifecycle:
 
 ```php
 use SalesRender\Plugin\Components\Access\Token\GraphqlInputToken;
+use SalesRender\Plugin\Components\ApiClient\ApiFilterSortPaginate;
 use SalesRender\Plugin\Components\Batch\Batch;
+use SalesRender\Plugin\Components\Translations\Translator;
 
 $batch = new Batch(
     GraphqlInputToken::getInstance(),

@@ -62,18 +62,16 @@ class PublicKey extends Model
 
         $hostnames = explode(
             ',',
-            $_ENV['LV_PLUGIN_COMPONENT_REGISTRATION_HOSTNAME'] ?? ['backend.leadvertex.com', 'backend.salesrender.com']
+            $_ENV['LV_PLUGIN_COMPONENT_REGISTRATION_HOSTNAME'] ?? 'backend.salesrender.com'
         );
-        $hostnames = array_map('trim', $hostnames);
+        $hostnames = array_filter(array_map('trim', $hostnames), static fn(string $host) => $host !== '');
 
-        $invalidHostname = true;
-        foreach ($hostnames as $hostname) {
-            if (preg_match('~(^|\.)' . preg_quote($hostname) . '$~ui', $endpoint['host'])) {
-                $invalidHostname = false;
-                break;
-            }
-        }
-        if ($invalidHostname) {
+        $host = $endpoint['host'] ?? '';
+        $allowed = array_any(
+            $hostnames,
+            static fn(string $hostname) => preg_match('~(^|\.)' . preg_quote($hostname, '~') . '$~ui', $host) === 1
+        );
+        if (!$allowed) {
             throw new TokenVerificationException(sprintf("Issuer hostname is not in '{%s}'",
                 implode(',', $hostnames)), 300);
         }

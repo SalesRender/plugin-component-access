@@ -20,6 +20,7 @@
     "salesrender/plugin-component-info": "^1.0"
   },
   "require-dev": {
+    "ext-pdo_sqlite": "*",
     "phpunit/phpunit": "^11.0"
   },
   "autoload": {

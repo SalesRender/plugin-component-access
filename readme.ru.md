@@ -10,17 +10,22 @@ composer require salesrender/plugin-component-access
 
 ## Требования
 
-- **PHP** >= 7.4.0
+- **PHP** >= 8.4
 - **Расширения:** `ext-json`
 - **Зависимости:**
 
 | Пакет | Версия | Назначение |
 |---|---|---|
-| `lcobucci/jwt` | 3.3.3 | Разбор, создание и верификация JWT token |
-| `league/uri` | 6.7.2 | Разбор URI для валидации издателя |
-| `salesrender/plugin-component-db` | ^0.3.5 | Уровень моделей БД (Model, SinglePluginModelInterface) |
-| `salesrender/plugin-component-guzzle` | ^0.3 | HTTP-клиент для загрузки public key и отправки запросов |
-| `salesrender/plugin-component-info` | ^0.1.2 | Метаданные типа плагина для исходящих token |
+| `lcobucci/jwt` | ^5.0 | Разбор, создание и верификация JWT token |
+| `league/uri` | ^7.0 | Разбор URI для валидации издателя |
+| `salesrender/plugin-component-db` | ^1.0 | Уровень моделей БД (Model, SinglePluginModelInterface) |
+| `salesrender/plugin-component-guzzle` | ^1.0 | HTTP-клиент для загрузки public key и отправки запросов |
+| `salesrender/plugin-component-info` | ^1.0 | Метаданные типа плагина для исходящих token |
+
+## Запуск тестов
+
+Установите `ext-pdo_sqlite` и выполните `composer install` и `vendor/bin/phpunit` в каталоге пакета.
+Тесты используют временный ключ подписи и базу SQLite в памяти.
 
 ## Обзор архитектуры
 
@@ -59,7 +64,11 @@ SR Backend                              Plugin
 |---|---|---|
 | `LV_PLUGIN_SELF_URI` | Да | URI самого плагина. Используется для проверки claim `aud` (audience) при верификации token |
 | `LV_PLUGIN_COMPONENT_REGISTRATION_SCHEME` | Нет | Схема URI для валидации издателя. По умолчанию: `https` |
-| `LV_PLUGIN_COMPONENT_REGISTRATION_HOSTNAME` | Нет | Список допустимых hostname через запятую. По умолчанию: `backend.leadvertex.com,backend.salesrender.com` |
+| `LV_PLUGIN_COMPONENT_REGISTRATION_HOSTNAME` | Нет | Список разрешённых хостов издателя через запятую. По умолчанию используется `backend.salesrender.com`. |
+
+По умолчанию разрешены только `backend.salesrender.com` и его поддомены.
+Собственный список заменяет домен по умолчанию. Для каждого домена из списка разрешены и его поддомены.
+Пробелы по краям и пустые элементы игнорируются. Явно пустой список запрещает всех издателей.
 
 ## Справочник API
 
@@ -73,14 +82,14 @@ SR Backend                              Plugin
 
 | Метод | Возвращает | Описание |
 |---|---|---|
-| `__construct(Token $token)` | | Верифицирует JWT через `PublicKey::verify()`, извлекает HPT, cluster URI, страну и валюту из claims |
+| `__construct(UnencryptedToken $token)` | | Верифицирует JWT через `PublicKey::verify()`, извлекает HPT, cluster URI, страну и валюту из claims |
 | `static find()` | `?Model` | Находит запись Registration для текущей ссылки на плагин (унаследовано от SinglePluginModelInterface) |
 | `getRegisteredAt()` | `int` | Unix-метка времени регистрации плагина |
 | `getHPT()` | `string` | HandshakePluginToken -- общий секрет, используемый для подписи HS512 |
 | `getCountry()` | `string` | Двухсимвольный код страны из registration token |
 | `getCurrency()` | `string` | Трёхсимвольный код валюты из registration token |
 | `getClusterUri()` | `string` | URI кластера бэкенда (issuer) для построения URL конечных точек API |
-| `getSpecialRequestToken(array $body, int $ttl)` | `Token` | Создаёт JWT, подписанный HS512, с полезной нагрузкой и временем жизни для межсерверного взаимодействия |
+| `getSpecialRequestToken(array $body, int $ttl)` | `UnencryptedToken` | Создаёт JWT, подписанный HS512, с полезной нагрузкой и временем жизни для межсерверного взаимодействия |
 | `makeSpecialRequest(string $method, string $uri, array $body, int $ttl)` | `ResponseInterface` | Создаёт подписанный JWT и отправляет HTTP-запрос на указанный URI |
 | `static schema()` | `array` | Описание схемы базы данных |
 
@@ -107,8 +116,8 @@ SR Backend                              Plugin
 | Метод | Возвращает | Описание |
 |---|---|---|
 | `protected __construct(string $publicKey)` | | Устанавливает `id` равным `md5($publicKey)`, сохраняет содержимое ключа |
-| `protected getPublicKey()` | `Key` | Возвращает экземпляр `Lcobucci\JWT\Signer\Key` |
-| `static verify(Token $token)` | `bool` | Полная верификация token: audience, схема издателя, hostname издателя, загрузка/кэширование public key, подпись RS512 |
+| `protected getPublicKey()` | `InMemory` | Возвращает экземпляр `Lcobucci\JWT\Signer\Key\InMemory` |
+| `static verify(UnencryptedToken $token)` | `bool` | Полная верификация token: audience, схема издателя, hostname издателя, загрузка/кэширование public key, подпись RS512 |
 | `static schema()` | `array` | Описание схемы базы данных |
 
 #### Схема базы данных
@@ -155,9 +164,9 @@ SR Backend                              Plugin
 | `getId()` | `string` | Идентификатор JWT (claim `jti`) |
 | `getCompanyId()` | `string` | Идентификатор компании (claim `cid`) |
 | `getBackendUri()` | `string` | URI бэкенда (claim `iss`) |
-| `getInputToken()` | `Token` | Разобранный экземпляр `Lcobucci\JWT\Token` |
+| `getInputToken()` | `UnencryptedToken` | Разобранный экземпляр `Lcobucci\JWT\UnencryptedToken` |
 | `getPluginReference()` | `PluginReference` | Ссылка на плагин, построенная из claims `cid` и `plugin` |
-| `getOutputToken()` | `Token` | Создаёт исходящий JWT, подписанный HS512, для взаимодействия с бэкендом |
+| `getOutputToken()` | `UnencryptedToken` | Создаёт исходящий JWT, подписанный HS512, для взаимодействия с бэкендом |
 | `static getInstance()` | `?InputTokenInterface` | Возвращает singleton-экземпляр |
 | `static setInstance(?InputTokenInterface $token)` | `void` | Устанавливает singleton-экземпляр |
 
@@ -172,47 +181,46 @@ SR Backend                              Plugin
 | Метод | Возвращает | Описание |
 |---|---|---|
 | `__construct(string $token)` | | Разбирает JWT, верифицирует через `PublicKey::verify()`, выбрасывает `RuntimeException`, если экземпляр уже существует |
-| `getInputToken()` | `Token` | Возвращает разобранный входящий JWT |
+| `getInputToken()` | `UnencryptedToken` | Возвращает разобранный входящий JWT |
 | `getPluginReference()` | `PluginReference` | Строит ссылку из claims `cid`, `plugin.alias`, `plugin.id` |
 | `getId()` | `string` | Возвращает claim `jti` |
 | `getCompanyId()` | `string` | Возвращает claim `cid` |
 | `getBackendUri()` | `string` | Возвращает claim `iss` |
-| `getOutputToken()` | `Token` | Создаёт JWT, подписанный HS512, содержащий исходный JWT и тип плагина; подписывается HPT |
+| `getOutputToken()` | `UnencryptedToken` | Создаёт JWT, подписанный HS512, содержащий исходный JWT и тип плагина; подписывается HPT |
 | `static getInstance()` | `?InputTokenInterface` | Возвращает текущий singleton-экземпляр |
 | `static setInstance(?InputTokenInterface $token)` | `void` | Устанавливает или сбрасывает singleton-экземпляр |
 
 ## Примеры использования
 
-Все приведённые ниже примеры взяты из реальных плагинов и plugin-core.
+Примеры из плагинов и plugin-core адаптированы для `lcobucci/jwt` 5.
 
 ### 1. Регистрация плагина (из [plugin-core](https://github.com/SalesRender/plugin-core) RegistrationAction)
 
 Бэкенд SR отправляет JWT, содержащий HPT. Плагин разбирает token, устанавливает ссылку на плагин и сохраняет модель Registration:
 
 ```php
-use Lcobucci\JWT\Parser;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use SalesRender\Plugin\Components\Access\Registration\Registration;
 use SalesRender\Plugin\Components\Db\Components\Connector;
 use SalesRender\Plugin\Components\Db\Components\PluginReference;
 
 // Разбор JWT регистрации из тела запроса
-$parser = new Parser();
+$parser = new Parser(new JoseEncoder());
 $token = $parser->parse($request->getParsedBodyParam('registration'));
 
-// Установка ссылки на плагин из claims token
+// Проверяем новый токен до замены сохранённой регистрации.
+$registration = new Registration($token);
+$plugin = $token->claims()->get('plugin');
 Connector::setReference(new PluginReference(
-    $token->getClaim('cid'),
-    $token->getClaim('plugin')->alias,
-    $token->getClaim('plugin')->id
+    $token->claims()->get('cid'),
+    $plugin['alias'],
+    $plugin['id']
 ));
 
-// Удаление старой регистрации, если существует
 if ($old = Registration::find()) {
     $old->delete();
 }
-
-// Создание и сохранение новой регистрации (JWT верифицируется внутри конструктора)
-$registration = new Registration($token);
 $registration->save();
 ```
 
@@ -224,6 +232,7 @@ $registration->save();
 use SalesRender\Plugin\Components\Access\Registration\Registration;
 use SalesRender\Plugin\Components\Access\Token\GraphqlInputToken;
 use SalesRender\Plugin\Components\Db\Components\Connector;
+use Slim\Exception\HttpException;
 
 // Извлечение JWT из заголовка
 $jwt = $request->getHeader('X-PLUGIN-TOKEN')[0] ?? '';
@@ -259,8 +268,8 @@ use SalesRender\Plugin\Components\ApiClient\ApiClient;
 
 $token = GraphqlInputToken::getInstance();
 $client = new ApiClient(
-    $token->getBackendUri() . 'companies/stark-industries/CRM',
-    (string) $token->getOutputToken()
+    rtrim($token->getBackendUri(), '/') . '/companies/' . $token->getCompanyId() . '/CRM',
+    $token->getOutputToken()->toString()
 );
 ```
 
@@ -291,6 +300,7 @@ Registration::find()->makeSpecialRequest(
 ```php
 use SalesRender\Plugin\Components\Access\Registration\Registration;
 use SalesRender\Plugin\Components\Db\Components\Connector;
+use SalesRender\Plugin\Components\SpecialRequestDispatcher\Components\SpecialRequest;
 use XAKEPEHOK\Path\Path;
 
 $registration = Registration::find();
@@ -306,7 +316,7 @@ $jwt = $registration->getSpecialRequestToken($this->cdr, $ttl);
 $request = new SpecialRequest(
     'PATCH',
     (string) $uri,
-    (string) $jwt,
+    $jwt->toString(),
     time() + $ttl,
     202
 );
@@ -325,7 +335,7 @@ $reference = Connector::getReference();
 
 $registration->makeSpecialRequest(
     'POST',
-    "{$registration->getClusterUri()}/companies/{$reference->getCompanyId()}/CRM/plugin/integration",
+    rtrim($registration->getClusterUri(), '/') . "/companies/{$reference->getCompanyId()}/CRM/plugin/integration",
     [
         'query' => 'mutation ($input: AddOrderInput!) { orderMutation { addOrder(input: $input) { id } } }',
         'variables' => ['input' => $variables],
@@ -339,13 +349,22 @@ $registration->makeSpecialRequest(
 Входящие специальные запросы от бэкенда верифицируются напрямую через `PublicKey::verify()`:
 
 ```php
-use Lcobucci\JWT\Parser;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use SalesRender\Plugin\Components\Access\PublicKey\PublicKey;
 use SalesRender\Plugin\Components\Access\Registration\Registration;
+use SalesRender\Plugin\Components\Db\Components\Connector;
+use SalesRender\Plugin\Components\Db\Components\PluginReference;
+use Slim\Exception\HttpException;
 
-$token = (new Parser())->parse($request->getParsedBodyParam('request'));
+$token = (new Parser(new JoseEncoder()))->parse($request->getParsedBodyParam('request'));
 PublicKey::verify($token);
-$claims = json_decode(json_encode($token->getClaims()), true);
+$claims = $token->claims()->all();
+Connector::setReference(new PluginReference(
+    $claims['cid'],
+    $claims['plugin']['alias'],
+    $claims['plugin']['id']
+));
 
 // Проверка наличия регистрации
 if (Registration::find() === null) {
@@ -359,10 +378,11 @@ if (Registration::find() === null) {
 
 ```php
 use SalesRender\Plugin\Components\Access\Token\GraphqlInputToken;
+use Slim\Exception\HttpException;
 
 $isSettingsAllowed = GraphqlInputToken::getInstance()
     ->getInputToken()
-    ->getClaim('settings', false);
+    ->claims()->get('settings', false);
 
 if (!$isSettingsAllowed) {
     throw new HttpException($request, 'Access to settings is not allowed', 403);
@@ -385,7 +405,9 @@ Singleton token разделяется в рамках жизненного ци
 
 ```php
 use SalesRender\Plugin\Components\Access\Token\GraphqlInputToken;
+use SalesRender\Plugin\Components\ApiClient\ApiFilterSortPaginate;
 use SalesRender\Plugin\Components\Batch\Batch;
+use SalesRender\Plugin\Components\Translations\Translator;
 
 $batch = new Batch(
     GraphqlInputToken::getInstance(),
